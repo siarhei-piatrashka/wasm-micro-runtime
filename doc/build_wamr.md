@@ -393,6 +393,11 @@ The SIMDe library is pulled in automatically when both `WAMR_BUILD_SIMD` and `WA
 > [!WARNING]
 > Exception handling currently works only in classic interpreter mode.
 
+For the Linux CLI, configure with `-DWAMR_BUILD_EXCE_HANDLING=1
+-DWAMR_BUILD_FAST_INTERP=0 -DWAMR_BUILD_AOT=0 -DWAMR_BUILD_SIMD=0`.
+Pass function arguments after the module filename, for example
+`iwasm -f safe_process exceptions_cli.wasm -3`.
+
 ### **Garbage Collection**
 
 - **WAMR_BUILD_GC**=1/0, default to off.

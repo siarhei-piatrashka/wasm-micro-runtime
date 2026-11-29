@@ -160,6 +160,101 @@ TEST_F(ExceptionHandlingTest, dispatches_to_tagged_and_catch_all_handlers)
     wasm_runtime_unload(module);
 }
 
+TEST_F(ExceptionHandlingTest, safe_process_with_imported_and_local_tags)
+{
+    /*
+     * Imported bad_input(i32), local internal_err(), and a validate helper.
+     * safe_process doubles n, catches bad_input for negative n, and rethrows
+     * internal_err from catch_all when n == 999.
+     */
+    uint8_t bytes[] = {
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x0d, 0x03, 0x60,
+        0x01, 0x7f, 0x00, 0x60, 0x00, 0x00, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x02,
+        0x12, 0x01, 0x03, 0x65, 0x6e, 0x76, 0x09, 0x62, 0x61, 0x64, 0x5f, 0x69,
+        0x6e, 0x70, 0x75, 0x74, 0x04, 0x00, 0x00, 0x03, 0x03, 0x02, 0x00, 0x02,
+        0x0d, 0x03, 0x01, 0x00, 0x01, 0x07, 0x10, 0x01, 0x0c, 0x73, 0x61, 0x66,
+        0x65, 0x5f, 0x70, 0x72, 0x6f, 0x63, 0x65, 0x73, 0x73, 0x00, 0x01, 0x0a,
+        0x33, 0x02, 0x0f, 0x00, 0x20, 0x00, 0x41, 0x00, 0x48, 0x04, 0x40, 0x41,
+        0xe9, 0x07, 0x08, 0x00, 0x0b, 0x0b, 0x21, 0x00, 0x06, 0x7f, 0x20, 0x00,
+        0x41, 0xe7, 0x07, 0x46, 0x04, 0x40, 0x08, 0x01, 0x0b, 0x20, 0x00, 0x10,
+        0x00, 0x20, 0x00, 0x41, 0x02, 0x6c, 0x07, 0x00, 0x1a, 0x41, 0x7f, 0x19,
+        0x09, 0x00, 0x0b, 0x0b,
+    };
+    wasm_module_t module = wasm_runtime_load(
+        bytes, sizeof(bytes), error_buf, sizeof(error_buf));
+    ASSERT_NE(module, nullptr) << error_buf;
+    wasm_module_inst_t instance = wasm_runtime_instantiate(
+        module, 8192, 0, error_buf, sizeof(error_buf));
+    ASSERT_NE(instance, nullptr) << error_buf;
+    wasm_exec_env_t env = wasm_runtime_create_exec_env(instance, 8192);
+    ASSERT_NE(env, nullptr);
+    wasm_function_inst_t func =
+        wasm_runtime_lookup_function(instance, "safe_process");
+    ASSERT_NE(func, nullptr);
+
+    uint32_t argv[1] = { 5 };
+    ASSERT_TRUE(wasm_runtime_call_wasm(env, func, 1, argv))
+        << wasm_runtime_get_exception(instance);
+    EXPECT_EQ(argv[0], 10u);
+    argv[0] = static_cast<uint32_t>(-3);
+    ASSERT_TRUE(wasm_runtime_call_wasm(env, func, 1, argv))
+        << wasm_runtime_get_exception(instance);
+    EXPECT_EQ(argv[0], UINT32_MAX);
+    argv[0] = 999;
+    EXPECT_FALSE(wasm_runtime_call_wasm(env, func, 1, argv));
+    const char *exception = wasm_runtime_get_exception(instance);
+    ASSERT_NE(exception, nullptr);
+    EXPECT_NE(strstr(exception, "uncaught wasm exception"), nullptr);
+
+    wasm_runtime_destroy_exec_env(env);
+    wasm_runtime_deinstantiate(instance);
+    wasm_runtime_unload(module);
+}
+
+TEST_F(ExceptionHandlingTest, rethrow_preserves_imported_tag_payload)
+{
+    /*
+     * (tag (import "env" "bad_input") (param i32))
+     * try (result i32)
+     *   try (result i32)
+     *     i32.const 1001; throw 0
+     *   catch_all
+     *     rethrow 0
+     *   end
+     * catch 0
+     * end
+     */
+    uint8_t bytes[] = {
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x09, 0x02, 0x60,
+        0x01, 0x7f, 0x00, 0x60, 0x00, 0x01, 0x7f, 0x02, 0x12, 0x01, 0x03, 0x65,
+        0x6e, 0x76, 0x09, 0x62, 0x61, 0x64, 0x5f, 0x69, 0x6e, 0x70, 0x75, 0x74,
+        0x04, 0x00, 0x00, 0x03, 0x02, 0x01, 0x01, 0x07, 0x13, 0x01, 0x0f, 0x72,
+        0x65, 0x74, 0x68, 0x72, 0x6f, 0x77, 0x5f, 0x70, 0x61, 0x79, 0x6c, 0x6f,
+        0x61, 0x64, 0x00, 0x00, 0x0a, 0x14, 0x01, 0x12, 0x00, 0x06, 0x7f, 0x06,
+        0x7f, 0x41, 0xe9, 0x07, 0x08, 0x00, 0x19, 0x09, 0x00, 0x0b, 0x07, 0x00,
+        0x0b, 0x0b,
+    };
+    wasm_module_t module = wasm_runtime_load(
+        bytes, sizeof(bytes), error_buf, sizeof(error_buf));
+    ASSERT_NE(module, nullptr) << error_buf;
+    wasm_module_inst_t instance = wasm_runtime_instantiate(
+        module, 8192, 0, error_buf, sizeof(error_buf));
+    ASSERT_NE(instance, nullptr) << error_buf;
+    wasm_exec_env_t env = wasm_runtime_create_exec_env(instance, 8192);
+    ASSERT_NE(env, nullptr);
+    wasm_function_inst_t func =
+        wasm_runtime_lookup_function(instance, "rethrow_payload");
+    ASSERT_NE(func, nullptr);
+    uint32_t result[1] = { 0 };
+    ASSERT_TRUE(wasm_runtime_call_wasm(env, func, 0, result))
+        << wasm_runtime_get_exception(instance);
+    EXPECT_EQ(result[0], 1001u);
+
+    wasm_runtime_destroy_exec_env(env);
+    wasm_runtime_deinstantiate(instance);
+    wasm_runtime_unload(module);
+}
+
 /*
  * Verify that the RETHROW handler's tag index validation logic matches
  * the THROW handler. Both must handle IS_INVALID_TAGINDEX the same way:
